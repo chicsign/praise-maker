@@ -13,8 +13,17 @@ from streamlit_cookies_manager import EncryptedCookieManager
 
 from services.firebase_service import bucket
 from services.google_slides_service import create_flow, create_praise_slides
-from services import songs_repo, playlists_repo
+from services import songs_repo, playlists_repo, service_order_repo
 from services.playlists_repo import FREQUENT_USE_WINDOW_DAYS
+from services.service_order_config import SECTION_ORDER, DEFAULT_SECTION_RANGES
+from services.service_order_service import (
+    find_file_by_number,
+    find_marker_split,
+    detect_text_shapes,
+    replace_shape_text,
+    call_apps_script_assemble,
+    compute_updated_ranges,
+)
 
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
@@ -89,9 +98,16 @@ if not cookies.ready():
 SHEET_FOLDER_ID = os.environ.get("SHEET_FOLDER_ID", "FOLDER_ID")
 LYRICS_FOLDER_ID = os.environ.get("LYRICS_FOLDER_ID", "FOLDER_ID")
 PPT_FOLDER_ID = os.environ.get("PPT_FOLDER_ID", "FOLDER_ID")
+HYMN_FOLDER_ID = os.environ.get("HYMN_FOLDER_ID", "FOLDER_ID")
+READING_FOLDER_ID = os.environ.get("READING_FOLDER_ID", "FOLDER_ID")
+SERVICE_FOLDER_ID = os.environ.get("SERVICE_FOLDER_ID", "FOLDER_ID")
+SERVICE_APPS_SCRIPT_URL = os.environ.get("SERVICE_APPS_SCRIPT_URL", "")
 
 SHEET_FOLDER_URL = f"https://drive.google.com/drive/folders/{SHEET_FOLDER_ID}"
 LYRICS_FOLDER_URL = f"https://drive.google.com/drive/folders/{LYRICS_FOLDER_ID}"
+HYMN_FOLDER_URL = f"https://drive.google.com/drive/folders/{HYMN_FOLDER_ID}"
+READING_FOLDER_URL = f"https://drive.google.com/drive/folders/{READING_FOLDER_ID}"
+SERVICE_FOLDER_URL = f"https://drive.google.com/drive/folders/{SERVICE_FOLDER_ID}"
 
 # -------------------------------
 # 세션 상태 초기화
@@ -107,7 +123,8 @@ session_keys = {
     "slide_url": None,
     "ppt_slide_url": None,
     "current_page": 1,
-    "song_cache": []
+    "song_cache": [],
+    "service_result_url": None
 }
 
 for key, default in session_keys.items():
@@ -355,10 +372,11 @@ if st.query_params.get("code") and st.session_state["credentials"] is None:
     except Exception as e:
         st.error(f"로그인 처리 중 오류 발생: {e}")
 
-def upload_file_to_drive(uploaded_file, folder_id, creds):
+def upload_file_to_drive(uploaded_file, folder_id, creds, display_name=None):
     drive_service = build('drive', 'v3', credentials=creds)
-    safe_name = f"{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}_{uploaded_file.name}"
     ext = os.path.splitext(uploaded_file.name)[1]
+    base_name = (display_name or os.path.splitext(uploaded_file.name)[0]).strip().replace("/", "_")
+    safe_name = f"{base_name}{ext}"
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
         tmp.write(uploaded_file.getbuffer())
@@ -434,6 +452,213 @@ def merge_and_upload_ppt(cart_items, filename):
             st.success("가사 PPT 생성 완료")
     except Exception as e: st.error(f"오류: {e}")
 
+# -------------------------------
+# 예배순서 자동화
+# -------------------------------
+SERVICE_ITEM_LABELS = {"hymn1": "예배찬송", "hymn2": "은혜의 찬송", "hymn3": "기쁨의 찬송", "reading": "성시교독"}
+
+@st.dialog("확인 필요")
+def service_missing_confirm_dialog(missing_keys):
+    names = ", ".join(SERVICE_ITEM_LABELS.get(k, k) for k in missing_keys)
+    st.write(f"드라이브에서 다음 항목을 찾지 못했습니다: **{names}**")
+    st.caption("해당 항목은 교체하지 않고, 지난 주 내용 그대로 유지한 채로 생성됩니다.")
+    st.write("그래도 진행하시겠습니까?")
+    c1, c2 = st.columns(2)
+    if c1.button("예, 진행합니다", type="primary", use_container_width=True):
+        payload = st.session_state.get("_service_pending")
+        generate_service_order(payload, skip_keys=missing_keys)
+    if c2.button("취소", use_container_width=True):
+        st.rerun()
+
+def generate_service_order(payload, skip_keys):
+    try:
+        with st.spinner("예배순서 생성 중..."):
+            creds = Credentials(**st.session_state["credentials"])
+            drive_service = build('drive', 'v3', credentials=creds)
+
+            latest_id, latest_data = service_order_repo.fetch_latest_service_template()
+            old_ranges = latest_data["section_ranges"]
+            shape_ids = latest_data.get("text_shape_ids", {})
+
+            title = f"예배순서_{payload['service_date'].strftime('%y%m%d')}"
+
+            copied = drive_service.files().copy(
+                fileId=latest_data["file_id"],
+                body={"name": title, "parents": [SERVICE_FOLDER_ID]},
+                supportsAllDrives=True
+            ).execute()
+            target_id = copied["id"]
+
+            temp_file_ids = []
+            operations = []
+
+            def add_op(key, source_id, indices=None):
+                r = old_ranges[key]
+                operations.append({
+                    "key": key, "delete_start": r["start"], "delete_count": r["count"],
+                    "source_presentation_id": source_id, "source_slide_indices": indices
+                })
+
+            lookups = payload["lookups"]
+            for key in ["hymn1", "hymn2", "hymn3", "reading"]:
+                if key not in skip_keys:
+                    add_op(key, lookups[key])
+
+            special_uploaded = upload_file_to_drive(payload["special_up"], SERVICE_FOLDER_ID, creds, display_name=f"{title}_특송")
+            temp_file_ids.append(special_uploaded["file_id"])
+            add_op("special", special_uploaded["file_id"])
+
+            scripture_uploaded = upload_file_to_drive(payload["scripture_up"], SERVICE_FOLDER_ID, creds, display_name=f"{title}_말씀")
+            temp_file_ids.append(scripture_uploaded["file_id"])
+            group1, group2, marker_found = find_marker_split(creds, scripture_uploaded["file_id"])
+            add_op("scripture1", scripture_uploaded["file_id"], group1)
+            if marker_found:
+                add_op("scripture2", scripture_uploaded["file_id"], group2)
+            else:
+                st.toast("말씀 PPT에서 구분 슬라이드(@@split@@)를 찾지 못해, 설교 인용 구절 구간은 지난 주 내용을 유지합니다.", icon=":material/warning:")
+
+            inserted_counts = call_apps_script_assemble(SERVICE_APPS_SCRIPT_URL, target_id, operations)
+            new_ranges = compute_updated_ranges(old_ranges, inserted_counts, SECTION_ORDER)
+
+            # 번호/이름 텍스트는 매주 그대로 덮어써지는 전용 셰이프에 직접 써 넣습니다 (검색/치환 방식이 아님).
+            reading_no_shape = shape_ids.get("reading_no")
+            reading_sub_shape = shape_ids.get("reading_sub")
+            if "reading" not in skip_keys:
+                if reading_no_shape and reading_sub_shape and reading_no_shape == reading_sub_shape:
+                    combined = f"{payload['reading_no']}번"
+                    if payload["reading_sub"]:
+                        combined += f"\n({payload['reading_sub']})"
+                    replace_shape_text(creds, target_id, reading_no_shape, combined)
+                else:
+                    if reading_no_shape:
+                        replace_shape_text(creds, target_id, reading_no_shape, f"{payload['reading_no']}번")
+                    if reading_sub_shape and payload["reading_sub"]:
+                        replace_shape_text(creds, target_id, reading_sub_shape, f"({payload['reading_sub']})")
+
+            for key, value in [
+                ("hymn1", f"{payload['hymn_numbers']['hymn1']}장" if "hymn1" not in skip_keys else None),
+                ("hymn2", f"{payload['hymn_numbers']['hymn2']}장" if "hymn2" not in skip_keys else None),
+                ("hymn3", f"{payload['hymn_numbers']['hymn3']}장" if "hymn3" not in skip_keys else None),
+                ("prayer", payload["prayer_name"] or None),
+                ("announce1", payload["announce1"] or None),
+                ("announce2", payload["announce2"] or None),
+            ]:
+                shape_id = shape_ids.get(key)
+                if shape_id and value is not None:
+                    replace_shape_text(creds, target_id, shape_id, value)
+
+            drive_service.permissions().create(fileId=target_id, body={'type': 'anyone', 'role': 'reader'}).execute()
+
+            for fid in temp_file_ids:
+                try: drive_service.files().delete(fileId=fid, supportsAllDrives=True).execute()
+                except Exception: pass
+
+            final_url = f"https://docs.google.com/presentation/d/{target_id}/edit"
+            service_order_repo.save_service_template(target_id, title, final_url, new_ranges, shape_ids, st.session_state.get("user_email"))
+
+            st.session_state["service_result_url"] = final_url
+            st.session_state.pop("_service_pending", None)
+            st.success("예배순서 생성 완료")
+    except Exception as e:
+        st.error(f"오류: {e}")
+
+def show_service_order_page():
+    st.title("예배순서 만들기")
+    if st.button("돌아가기", icon=":material/arrow_back:"):
+        st.session_state.update({"page": "main"}); st.rerun()
+
+    if not st.session_state["credentials"]:
+        st.warning("먼저 Google 로그인이 필요합니다.")
+        return
+    validate_and_refresh_credentials()
+    creds = Credentials(**st.session_state["credentials"])
+
+    latest = service_order_repo.fetch_latest_service_template()
+
+    if latest is None:
+        st.subheader("최초 설정: 기준 예배 PPT 업로드")
+        st.caption("처음 한 번만 설정하면, 이후로는 직전에 생성된 예배순서가 자동으로 '지난주 덱' 역할을 합니다.")
+        base_up = st.file_uploader("기준 예배 PPT (고정 순서 + 지난주 변경 항목이 그대로 담긴 전체 파일)", type=["ppt", "pptx"], key="base_template_up")
+        base_title = st.text_input("파일 이름", value=f"예배순서_{datetime.date.today().strftime('%y%m%d')}")
+        if st.button("기준 템플릿으로 등록", type="primary", disabled=not base_up):
+            with st.spinner("업로드 및 분석 중..."):
+                uploaded = upload_file_to_drive(base_up, SERVICE_FOLDER_ID, creds, display_name=base_title)
+                shape_ids = detect_text_shapes(creds, uploaded["file_id"])
+                service_order_repo.save_service_template(
+                    uploaded["file_id"], base_title, uploaded["view_link"],
+                    DEFAULT_SECTION_RANGES, shape_ids, st.session_state.get("user_email")
+                )
+            st.success("기준 템플릿 등록 완료. 이제 매주 예배순서를 생성할 수 있습니다.")
+            st.rerun()
+        return
+
+    _, latest_data = latest
+    st.caption(f"기준 덱: {latest_data['title']}")
+
+    with st.form("service_order_form"):
+        service_date = st.date_input("예배 날짜", value=datetime.date.today())
+
+        st.subheader("찬송가")
+        hymn1_no = st.text_input("예배찬송 번호")
+        hymn2_no = st.text_input("은혜의 찬송 번호")
+        hymn3_no = st.text_input("기쁨의 찬송 번호")
+
+        st.subheader("성시교독")
+        reading_no = st.text_input("교독문 번호")
+        reading_sub = st.text_input("교독문 부제 (예: 시편 139편)")
+
+        st.subheader("말씀")
+        prayer_name = st.text_input("대표기도자 이름")
+        scripture_up = st.file_uploader("말씀 PPT (성경읽기 + 설교 중 인용 성구 포함)", type=["ppt", "pptx"])
+        st.caption("성경읽기 슬라이드들과 설교 중 인용 성구 슬라이드들 사이에, 텍스트로만 '@@split@@'이라고 적힌 구분용 슬라이드를 하나 끼워 넣어 주세요.")
+
+        st.subheader("성가대 특송")
+        special_up = st.file_uploader("특송 PPT", type=["ppt", "pptx"])
+
+        st.subheader("광고")
+        announce1 = st.text_area("교회 소식 (1)")
+        announce2 = st.text_area("교회 소식 (2)")
+
+        submitted = st.form_submit_button("예배순서 생성", type="primary", icon=":material/auto_awesome:", use_container_width=True)
+
+    if submitted:
+        errors = []
+        if not scripture_up: errors.append("말씀 PPT를 업로드해 주세요.")
+        if not special_up: errors.append("특송 PPT를 업로드해 주세요.")
+        if not (hymn1_no and hymn2_no and hymn3_no and reading_no):
+            errors.append("찬송가/교독문 번호를 모두 입력해 주세요.")
+
+        for e in errors: st.error(e)
+
+        if not errors:
+            lookups = {
+                "hymn1": find_file_by_number(creds, HYMN_FOLDER_ID, hymn1_no),
+                "hymn2": find_file_by_number(creds, HYMN_FOLDER_ID, hymn2_no),
+                "hymn3": find_file_by_number(creds, HYMN_FOLDER_ID, hymn3_no),
+                "reading": find_file_by_number(creds, READING_FOLDER_ID, reading_no),
+            }
+            missing = [k for k, v in lookups.items() if v is None]
+
+            payload = {
+                "service_date": service_date,
+                "hymn_numbers": {"hymn1": hymn1_no, "hymn2": hymn2_no, "hymn3": hymn3_no},
+                "reading_no": reading_no, "reading_sub": reading_sub, "prayer_name": prayer_name,
+                "scripture_up": scripture_up, "special_up": special_up,
+                "announce1": announce1, "announce2": announce2,
+                "lookups": lookups
+            }
+            st.session_state["_service_pending"] = payload
+
+            if missing:
+                service_missing_confirm_dialog(missing)
+            else:
+                generate_service_order(payload, skip_keys=[])
+
+    if st.session_state.get("service_result_url"):
+        with st.container(border=True):
+            st.link_button("예배순서 열기", st.session_state["service_result_url"], use_container_width=True)
+            st.link_button("예배순서 폴더 열기", SERVICE_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
+
 def do_save_song(title, youtube_url, tags_input, common_ppt_up, mode, song, is_practice):
     with st.spinner("저장 중..."):
         try:
@@ -443,7 +668,7 @@ def do_save_song(title, youtube_url, tags_input, common_ppt_up, mode, song, is_p
             common_ppt_id = song.get("ppt_drive_file_id", "")
             common_ppt_url = song.get("ppt_drive_url", "")
             if common_ppt_up:
-                uploaded = upload_file_to_drive(common_ppt_up, PPT_FOLDER_ID, creds)
+                uploaded = upload_file_to_drive(common_ppt_up, PPT_FOLDER_ID, creds, display_name=title)
                 common_ppt_id = uploaded["file_id"]
                 common_ppt_url = uploaded["view_link"]
 
@@ -624,6 +849,7 @@ def show_add_edit_page(mode="add"):
 
 if st.session_state["page"] == "add_song": show_add_edit_page("add")
 elif st.session_state["page"] == "edit_song": show_add_edit_page("edit")
+elif st.session_state["page"] == "service_order": show_service_order_page()
 else:
     if st.session_state["credentials"]:
         validate_and_refresh_credentials()
@@ -645,6 +871,9 @@ else:
             st.divider(); st.header("폴더 바로 가기")
             st.link_button("악보 콘티 폴더", SHEET_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
             st.link_button("가사 콘티 폴더", LYRICS_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
+            st.link_button("찬송가 폴더", HYMN_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
+            st.link_button("교독문 폴더", READING_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
+            st.link_button("예배순서 폴더", SERVICE_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
 
         st.divider(); st.header("콘티 리스트")
         if st.button("랜덤 콘티 생성 (5곡)", icon=":material/shuffle:", use_container_width=True):
@@ -730,9 +959,11 @@ else:
                 if st.button("기록 삭제", key=f"hist_del_{h_id}", icon=":material/delete:", use_container_width=True): delete_history_dialog(h_id, h['title'])
                 for s in h.get("items", []): st.write(f"- {s['title']} ({s.get('selected_key', 'C')})")
 
-    t1, t2 = st.columns([5,1])
+    t1, t2, t3 = st.columns([4,1,1])
     t1.title("Praise Maker")
-    if t2.button("찬양곡 추가", icon=":material/add:", type="primary", use_container_width=True):
+    if t2.button("예배순서 만들기", icon=":material/calendar_month:", use_container_width=True):
+        st.session_state["page"] = "service_order"; st.rerun()
+    if t3.button("찬양곡 추가", icon=":material/add:", type="primary", use_container_width=True):
         st.session_state["page"] = "add_song"; st.rerun()
         
     practice_count = sum(1 for s in all_songs if s.get("status") == "practice")
