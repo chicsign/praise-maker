@@ -117,7 +117,7 @@ session_keys = {
     "user_email": None,
     "user_name": None,
     "last_activity": None,
-    "page": "main",
+    "page": "home",
     "cart": [],
     "editing_song": None,
     "slide_url": None,
@@ -372,6 +372,25 @@ if st.query_params.get("code") and st.session_state["credentials"] is None:
     except Exception as e:
         st.error(f"로그인 처리 중 오류 발생: {e}")
 
+# --- 화면별 사이드바: 계정(로그인) + 해당 기능에 필요한 폴더 링크만 보여줌 ---
+MAIN_FOLDER_LINKS = [("악보 콘티 폴더", SHEET_FOLDER_URL), ("가사 콘티 폴더", LYRICS_FOLDER_URL)]
+SERVICE_FOLDER_LINKS = [("예배순서 폴더", SERVICE_FOLDER_URL), ("찬송가 폴더", HYMN_FOLDER_URL), ("교독문 폴더", READING_FOLDER_URL)]
+
+def render_account_block(folder_links=()):
+    """현재 컨테이너(`with st.sidebar:` 안)에 계정 영역과 폴더 바로 가기를 그립니다."""
+    st.header("계정")
+    if st.session_state["credentials"] is None:
+        flow = create_flow()
+        auth_url, _ = flow.authorization_url(access_type="offline", prompt="consent")
+        st.markdown(f'<a href="{auth_url}" target="_self" style="text-decoration:none;"><div style="background-color:white; color:#757575; border-radius:4px; border:1px solid #dadce0; padding:10px; text-align:center; font-weight:500; cursor:pointer;">Google 로그인</div></a>', unsafe_allow_html=True)
+    else:
+        st.success(f"{st.session_state.get('user_name') or st.session_state.get('user_email')}님")
+        if st.button("로그아웃", icon=":material/logout:"): logout(); st.rerun()
+        if folder_links:
+            st.divider(); st.header("폴더 바로 가기")
+            for label, url in folder_links:
+                st.link_button(label, url, icon=":material/folder_open:", use_container_width=True)
+
 def upload_file_to_drive(uploaded_file, folder_id, creds, display_name=None):
     drive_service = build('drive', 'v3', credentials=creds)
     ext = os.path.splitext(uploaded_file.name)[1]
@@ -563,9 +582,12 @@ def generate_service_order(payload, skip_keys):
         st.error(f"오류: {e}")
 
 def show_service_order_page():
+    with st.sidebar:
+        render_account_block(SERVICE_FOLDER_LINKS)
+
     st.title("예배순서 만들기")
-    if st.button("돌아가기", icon=":material/arrow_back:"):
-        st.session_state.update({"page": "main"}); st.rerun()
+    if st.button("홈으로", icon=":material/home:"):
+        st.session_state.update({"page": "home"}); st.rerun()
 
     if not st.session_state["credentials"]:
         st.warning("먼저 Google 로그인이 필요합니다.")
@@ -847,9 +869,34 @@ def show_add_edit_page(mode="add"):
                     else:
                         do_save_song(title, youtube_url, tags_input, common_ppt_up, mode, song, is_practice)
 
+def show_home_page():
+    """첫 화면: 하려는 작업(찬양 콘티 / 예배순서)을 고르는 페이지."""
+    with st.sidebar:
+        render_account_block()
+
+    st.title("Praise Maker")
+    st.caption("무엇을 만들까요?")
+    if st.session_state["credentials"] is None:
+        st.info("PPT를 만들려면 먼저 왼쪽 사이드바에서 Google 로그인을 해 주세요.")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        with st.container(border=True, key="home-card-setlist"):
+            st.subheader("찬양 콘티 만들기")
+            st.write("등록된 찬양곡을 골라 콘티를 짜고, **악보 PPT**와 **가사 PPT**를 만듭니다. 찬양곡 등록·수정도 여기서 합니다.")
+            if st.button("찬양 콘티 만들기", icon=":material/queue_music:", type="primary", use_container_width=True, key="home_go_setlist"):
+                st.session_state["page"] = "main"; st.rerun()
+    with c2:
+        with st.container(border=True, key="home-card-service"):
+            st.subheader("예배순서 만들기")
+            st.write("매주 주일예배 PPT에서 찬송가·교독문·말씀·특송·기도자·광고만 바꿔 **이번 주 예배순서 PPT**를 자동으로 만듭니다.")
+            if st.button("예배순서 만들기", icon=":material/calendar_month:", type="primary", use_container_width=True, key="home_go_service"):
+                st.session_state["page"] = "service_order"; st.rerun()
+
 if st.session_state["page"] == "add_song": show_add_edit_page("add")
 elif st.session_state["page"] == "edit_song": show_add_edit_page("edit")
 elif st.session_state["page"] == "service_order": show_service_order_page()
+elif st.session_state["page"] == "home": show_home_page()
 else:
     if st.session_state["credentials"]:
         validate_and_refresh_credentials()
@@ -860,20 +907,7 @@ else:
     usage_stats = playlists_repo.compute_song_usage_stats()
 
     with st.sidebar:
-        st.header("계정")
-        if st.session_state["credentials"] is None:
-            flow = create_flow()
-            auth_url, _ = flow.authorization_url(access_type="offline", prompt="consent")
-            st.markdown(f'<a href="{auth_url}" target="_self" style="text-decoration:none;"><div style="background-color:white; color:#757575; border-radius:4px; border:1px solid #dadce0; padding:10px; text-align:center; font-weight:500; cursor:pointer;">Google 로그인</div></a>', unsafe_allow_html=True)
-        else:
-            st.success(f"{st.session_state.get('user_name') or st.session_state.get('user_email')}님")
-            if st.button("로그아웃", icon=":material/logout:"): logout(); st.rerun()
-            st.divider(); st.header("폴더 바로 가기")
-            st.link_button("악보 콘티 폴더", SHEET_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
-            st.link_button("가사 콘티 폴더", LYRICS_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
-            st.link_button("찬송가 폴더", HYMN_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
-            st.link_button("교독문 폴더", READING_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
-            st.link_button("예배순서 폴더", SERVICE_FOLDER_URL, icon=":material/folder_open:", use_container_width=True)
+        render_account_block(MAIN_FOLDER_LINKS)
 
         st.divider(); st.header("콘티 리스트")
         if st.button("랜덤 콘티 생성 (5곡)", icon=":material/shuffle:", use_container_width=True):
@@ -960,9 +994,9 @@ else:
                 for s in h.get("items", []): st.write(f"- {s['title']} ({s.get('selected_key', 'C')})")
 
     t1, t2, t3 = st.columns([4,1,1])
-    t1.title("Praise Maker")
-    if t2.button("예배순서 만들기", icon=":material/calendar_month:", use_container_width=True):
-        st.session_state["page"] = "service_order"; st.rerun()
+    t1.title("찬양 콘티 만들기")
+    if t2.button("홈으로", icon=":material/home:", use_container_width=True):
+        st.session_state["page"] = "home"; st.rerun()
     if t3.button("찬양곡 추가", icon=":material/add:", type="primary", use_container_width=True):
         st.session_state["page"] = "add_song"; st.rerun()
         

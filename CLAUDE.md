@@ -7,6 +7,13 @@ Streamlit 기반 교회 찬양/예배 PPT 관리 도구. Google OAuth(사용자 
 - 악보 PPT 생성 (`create_praise_slides`, `services/google_slides_service.py`): 카트에 담은 곡들로 새 슬라이드 직접 생성
 - 가사 PPT 생성 (`merge_and_upload_ppt`, app.py): 외부 Apps Script(`APPS_SCRIPT_URL`)로 여러 Google Slides를 포맷 보존하며 병합
 
+## 화면 구조 (app.py, `st.session_state["page"]`)
+- `home` (첫 화면, 기본값): "찬양 콘티 만들기" / "예배순서 만들기" 중 고르는 카드 2개(`show_home_page`). 사이드바에는 로그인만.
+- `main`: 찬양 콘티 만들기(곡 목록, 콘티 카트, 악보·가사 PPT 생성). 헤더의 "홈으로"로 복귀, "찬양곡 추가" → `add_song`/`edit_song`(돌아가기 → `main`). 사이드바 폴더 링크는 악보·가사 콘티 폴더만.
+- `service_order`: 예배순서 만들기. "홈으로"로 복귀. 사이드바 폴더 링크는 예배순서·찬송가·교독문 폴더만.
+- 사이드바의 계정/폴더 링크는 `render_account_block(folder_links)`가 공통으로 그림(`MAIN_FOLDER_LINKS`, `SERVICE_FOLDER_LINKS`). 새 화면을 추가하면 `page` 값을 하나 더 만들고 라우팅(`if st.session_state["page"] == ...` 체인)에 넣을 것. 알 수 없는 값은 `main`으로 떨어짐.
+- 로컬 확인: Firebase/Google 자격증명이 없어도 `streamlit.testing.v1.AppTest`에 `services.*`를 스텁으로 끼우면 화면 이동은 검증할 수 있음(`st.rerun()` 직후 트리에 이전 화면 위젯이 한 번 남아 보이는 것은 테스트 도구 특성).
+
 ## 진행 중 기능: 예배순서 자동화 ("예배순서 만들기")
 
 **목표**: 매주 같은 85장짜리 주일예배 PPT에서 5개 섹션(찬송가×3, 성시교독, 말씀, 성가대 특송, 대표기도, 광고)만 번호/업로드로 갈아끼워서 자동 생성.
