@@ -25,25 +25,50 @@ Streamlit 기반 교회 찬양/예배 PPT 관리 도구. Google OAuth(사용자 
 - `services/service_order_config.py` — `SECTION_ORDER`, `DEFAULT_SECTION_RANGES`(최초 85장 기준 템플릿의 섹션 인덱스), `FIXED_TEXT_SLIDE_INDICES`, `EXPECTED_TEXT_MATCH`
 - `services/service_order_repo.py` — Firestore `service_templates` 컬렉션 (최신 템플릿: file_id, section_ranges, text_shape_ids)
 - `services/service_order_service.py` — Drive 번호 검색, 마커 분리, 텍스트 셰이프 감지/치환, Apps Script 호출, 섹션 범위 재계산
-- `apps_script/service_order_assembler.gs` — **아직 미배포**. 새 Apps Script 프로젝트 만들어서 붙여넣고 웹 앱으로 배포해야 함.
+- `apps_script/service_order_assembler.gs` — **배포 완료**(2026-11-29, 사용자가 새 Apps Script 프로젝트로 웹 앱 배포). 배포 URL은 공개 저장소라 여기에 적지 않고 `SERVICE_APPS_SCRIPT_URL` 환경변수에만 둔다. 코드를 고치면 "새 버전"으로 다시 배포해야 반영됨(URL은 유지).
 - `data/responsive_readings.json` — dongtanms.kr에서 파싱한 교독문 137개 전체 텍스트(선창/후창 구분). 번호별 PPT 재생성 필요시 이 데이터가 원본.
 
 ### 지금까지 준비 완료된 것 (Google Drive, 사용자 계정)
 - **교독문 폴더**: `1Hx_Nu9PcocanamlH5U4l6FBBx8eRyh-r` — 136개 전부 업로드 완료 (1~137번, 49번은 원본 자료 자체에 없음), 전부 네이티브 Google Slides 형식, "(아멘)" 마무리 반영됨.
-- **찬송가 폴더**: `1Cboh4zAbFn2_F0xWMYsq2J-sHg31SDs-` — 645장 전부 업로드 완료 (yeram.org에서 "PPT 16:9 (깔끔이, 배경O)" 버전 스크래핑), 전부 네이티브 Google Slides 형식.
+- **찬송가 폴더(현재 사용할 것)**: `찬송가_16x9` = `1U2zfNLnQsVvluuvTIAViY4ULf3vFm9Vy` — 1~645장 전부, 파일명은 번호만(`304` 등), 전부 네이티브 Google Slides, 슬라이드 16:9. 2026-11-29에 새로 만든 폴더이고 **`HYMN_FOLDER_ID`를 이 값으로 바꿔야 함**(아래 "찬송가 16:9 변환 기록" 참고).
+- **찬송가 폴더(구, 백업)**: `1Cboh4zAbFn2_F0xWMYsq2J-sHg31SDs-` — yeram.org "PPT 16:9 (깔끔이, 배경O)" 스크래핑 버전 645장. 지우지 말고 백업으로 둘 것(환경변수를 이 값으로 되돌리면 이전 상태로 복귀).
 - **예배순서 결과물 저장 폴더**: `1GrPsKCCzNMZdiwti9Awc16o7XEkwUHin` (새로 생성, 비어있음)
 
 ### 남은 작업 (사용자 본인이 해야 함 — Claude가 대신 못 하는 부분)
-1. **새 Apps Script 프로젝트 배포**: script.google.com에서 새 프로젝트 생성 → `apps_script/service_order_assembler.gs` 내용 붙여넣기 → 웹 앱으로 배포("실행: 나", "액세스: 모든 사용자") → 배포 URL 확보.
-2. **환경변수 4개 등록** (Cloud Run/App Hosting 배포 설정에):
-   - `HYMN_FOLDER_ID=1Cboh4zAbFn2_F0xWMYsq2J-sHg31SDs-`
-   - `READING_FOLDER_ID=1Hx_Nu9PcocanamlH5U4l6FBBx8eRyh-r`
-   - `SERVICE_FOLDER_ID=1GrPsKCCzNMZdiwti9Awc16o7XEkwUHin`
-   - `SERVICE_APPS_SCRIPT_URL=` (1번에서 배포한 URL)
-3. **최초 기준 템플릿 등록**: 앱의 "예배순서 만들기" 페이지에서, 실제 85장짜리 주일예배 PPT 파일을 업로드 → 자동으로 `DEFAULT_SECTION_RANGES` 기준 텍스트 셰이프 감지 → Firestore `service_templates`에 최초 문서 저장. 이걸 해야 이후 매주 생성이 가능해짐.
-4. (선택) 찬송가 PPT는 yeram.org 원본이 1슬라이드/곡(악보 이미지)이라, 원래 85장 덱의 찬송가 섹션(여러 장)과 슬라이드 수가 다를 수 있음 — 실제 생성 결과를 한 번 보고 괜찮은지 확인 필요.
+상태 기준일: 2026-11-29.
+1. ~~새 Apps Script 프로젝트 배포~~ — **완료**.
+2. **환경변수 4개** (Cloud Run/App Hosting 배포 설정):
+   - `HYMN_FOLDER_ID=1U2zfNLnQsVvluuvTIAViY4ULf3vFm9Vy` ← **새 값으로 변경 + 재배포 필요(미확인/대기)**. 사용자는 처음에 구 폴더 ID로 등록했음.
+   - `READING_FOLDER_ID=1Hx_Nu9PcocanamlH5U4l6FBBx8eRyh-r` (등록 완료)
+   - `SERVICE_FOLDER_ID=1GrPsKCCzNMZdiwti9Awc16o7XEkwUHin` (등록 완료)
+   - `SERVICE_APPS_SCRIPT_URL=` (등록 완료, 값은 비공개)
+3. **최초 기준 템플릿 등록 — 아직 안 함**: 앱의 "예배순서 만들기" 페이지에서, 실제 85장짜리 주일예배 PPT 파일을 업로드 → 자동으로 `DEFAULT_SECTION_RANGES` 기준 텍스트 셰이프 감지 → Firestore `service_templates`에 최초 문서 저장. 이걸 해야 이후 매주 생성이 가능해짐. 환경변수 재배포 후에 진행.
+4. 첫 실제 생성 결과 확인: 찬송가는 1곡이 여러 슬라이드(보통 2~16장)라서 기존 85장 덱의 찬송가 구간(hymn1 2장 / hymn2 6장 / hymn3 8장)과 개수가 다를 수 있음 — `compute_updated_ranges`가 흡수하는지, 결과 덱 모양이 괜찮은지 한 번 보고 확인.
+
+### 찬송가 16:9 변환 기록 (2026-11-29, 재작업이 필요할 때 읽을 것)
+**배경**: 사용자가 공유받은 폴더 "21세기 새찬송가ppt(배경없음)"(`1vml2DuBNUQL8UrT4guMT0tC3RaKUnAOB`, 옛 `.ppt` 658개, 약 540MB)의 파일을 전부 16:9로 바꾸고 악보 이미지를 가로 기준으로 꽉 채워 달라고 요청 → 결과가 `찬송가_16x9` 폴더.
+
+**결과 요약**
+- 1~645번 전부 존재, 이름 중복 없음, 전부 Google Slides, 슬라이드 크기 12192000x6858000 EMU(16:9).
+- **596~645번 50곡은 변환 안 됨**: 원본이 8KB 이하(깨진/빈 OLE 파일)이거나 599·596처럼 LibreOffice가 못 엶. 이 50곡은 **구 폴더의 파일을 그대로 복사**해 넣음(= 이전 yeram.org 버전, 재변환 아님). 원본 폴더에 정상 파일이 생기면 그 번호만 같은 방식으로 다시 변환해 교체하면 됨.
+- **1~140번대 139곡은 악보 그림이 4:3 비율**. 가로를 꽉 채우면 아래 가사가 25% 잘리므로, 사용자가 "가로로 늘려서 꽉 채우기"(비율 왜곡 허용)를 선택 → 그림을 슬라이드 전체(16:9)에 늘림. 글자가 옆으로 약간 넓게 보임. 나머지 곡은 그림이 이미 ~1.8:1이라 가로 100%, 세로 ~99%로 왜곡 없이 꽉 참. 되돌리려면(비율 유지) 4:3 그림을 높이 기준으로 맞추고 가운데 정렬하면 되는데 좌우 여백이 남음.
+- 원본 폴더에 번호가 겹치는 파일처럼 보인 13곡(172, 175, 176, 178~180, 183~189)은 **같은 파일이 Drive 검색 페이지 경계에서 두 번 나온 것**(id 동일)이라 실제 중복이 아님.
+
+**변환 방법(스크립트는 세션 임시 폴더에 있어 저장소에는 없음 — 필요하면 아래대로 다시 작성)**
+1. `download_file_content`(Drive 커넥터)로 `.ppt`를 로컬 파일로 받음(바이너리는 도구 결과 파일로 저장됨).
+2. `soffice --headless -env:UserInstallation=file://<고유 임시 프로필> --convert-to pptx` 로 `.pptx` 변환(프로필 디렉터리를 호출마다 따로 쓸 것, 가끔 일시 오류가 나니 1회 재시도).
+3. `python-pptx`로: 슬라이드 크기를 12192000x6858000으로 설정, 원본이 4:3이면 나머지 도형을 가로로 (신규폭-원본폭)/2 만큼 이동, 슬라이드에서 가장 큰 그림(악보 이미지)을 가로 12192000에 맞춰 키우고 세로 가운데 정렬, 높이가 슬라이드를 넘는 경우(4:3 그림)만 전체(0,0,12192000,6858000)로 늘림, 그 그림을 맨 뒤로 보내 "1 2 3" 아이콘이 위에 오게 함.
+4. `create_file`(Drive 커넥터)에 `base64Content`를 `sha256:<해시>:<절대경로>` 형식의 **파일 참조**로 넘겨 올림(base64를 직접 타이핑하지 말 것). `contentMimeType`을 pptx로 주면 자동으로 Google Slides로 변환됨. 제목은 번호만.
+5. 원본이 읽기 전용(소유자 다른 계정에서 공유됨)이라 덮어쓰기는 불가 → 항상 새 파일 생성. 내용 교체가 필요하면 새로 올린 뒤 이전 파일을 `trash_file`로 휴지통에 보낼 것(영구 삭제 아님).
+
+**운영 중 겪은 함정 (다음 작업자 주의)**
+- 대량 작업은 서브에이전트에 나눠 맡겼는데(8~5개 병렬), **에이전트가 파일 ID를 잘못 옮겨 적어 "Entity not found"** 나는 일이 반복됨 → 슬라이스 JSON에서 ID를 그대로 복사하게 지시하고, 실패하면 재시도하게 할 것. 에이전트의 "overflow 0" 같은 요약 수치를 믿지 말고 결과 파일을 직접 집계할 것(한 번 이 때문에 4:3 파일 139개를 놓칠 뻔함).
+- 에이전트마다 Drive 도구 호출이 곡마다 권한 확인을 띄워 멈춤 → 앱에서 권한 모드를 바꿔야 풀림. 이 클라우드 세션에서는 `/permissions`가 패널을 열지 않음. 저장소 `.claude/settings.json`에는 `mcp__Google_Drive__download_file_content`만 허용 규칙으로 넣어 둠(쓰기 도구인 `create_file`/`trash_file`은 의도적으로 제외).
+- 로컬 임시 파일 이름이 겹치면(예: 시험용 `22.ppt`와 에이전트의 `22.ppt`) 서로 지워 "변환 실패"처럼 보임 → 파일명을 작업별로 구분할 것.
+- Drive 검색(`search_files`)은 결과가 커서 도구 출력 한도를 넘으면 파일로 저장됨 → `python3 -I`로 그 JSON을 파싱. 페이지 경계에서 같은 id가 두 번 나올 수 있으니 항상 id로 중복 제거.
+- 푸시: 이 저장소는 Claude GitHub App이 설치돼 있어야 푸시됨(커넥터 재연결만으로는 부족했음). 설치 후엔 새 세션 없이도 푸시가 통과함.
 
 ### 설계상 알아야 할 것
 - 원본 85장 덱 섹션 인덱스(0-based, `DEFAULT_SECTION_RANGES`): hymn1(4,2) / reading(7,5) / hymn2(19,6) / scripture1(27,7) / special(35,10) / scripture2(46,16) / hymn3(63,8). 말씀은 scripture1+scripture2 두 구간으로 나뉘어 있음(헌금 섹션이 그 사이에 끼어있기 때문).
 - 교독문 출처: dongtanms.kr의 "21세기 새찬송가 교독문(개역개정판)" 게시물 — 번호 체계가 교회 PPT의 번호와 정확히 일치함 확인됨.
-- 찬송가 출처: yeram.org `/hymn/118{번호:03d}` 게시물(번호 1~645, 118000+번호로 선형 대응) — 로그인 없이 다운로드 가능, PPT 옵션 3종 중 "PPT 16:9 다운로드 (깔끔이, 배경O)" 사용.
+- 찬송가 출처(현재 `찬송가_16x9`): 대부분(1~595번)은 사용자가 공유한 "21세기 새찬송가ppt(배경없음)" 옛 .ppt를 16:9로 변환한 것이고, 596~645번만 아래 yeram.org 버전(구 폴더)을 복사한 것. 구 폴더의 출처는 이렇다 — yeram.org `/hymn/118{번호:03d}` 게시물(번호 1~645, 118000+번호로 선형 대응) — 로그인 없이 다운로드 가능, PPT 옵션 3종 중 "PPT 16:9 다운로드 (깔끔이, 배경O)" 사용.
