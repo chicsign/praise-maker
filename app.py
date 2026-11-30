@@ -13,7 +13,7 @@ from streamlit_cookies_manager import EncryptedCookieManager
 
 from services.firebase_service import bucket
 from services.google_slides_service import create_flow, create_praise_slides
-from services import songs_repo, playlists_repo, service_order_repo
+from services import songs_repo, playlists_repo, service_order_repo, orphan_cleanup
 from services.playlists_repo import FREQUENT_USE_WINDOW_DAYS
 from services.service_order_config import SECTION_ORDER, DEFAULT_SECTION_RANGES
 from services.service_order_service import (
@@ -870,6 +870,106 @@ def show_add_edit_page(mode="add"):
                     else:
                         do_save_song(title, youtube_url, tags_input, common_ppt_up, mode, song, is_practice)
 
+# -------------------------------
+# 관리 도구: 곡과 연결되지 않은 파일(고아 파일) 정리
+# -------------------------------
+def _format_size(n):
+    return f"{n/1024/1024:.1f}MB" if n >= 1024 * 1024 else f"{max(n // 1024, 1 if n else 0)}KB"
+
+def _fresh_songs():
+    # 5분 캐시를 쓰면 방금 등록한 곡의 파일을 '연동 안 됨'으로 잘못 볼 수 있어서 항상 새로 읽습니다.
+    songs_repo.fetch_all_songs.clear()
+    return songs_repo.fetch_all_songs()
+
+def _scan_orphans():
+    creds = Credentials(**st.session_state["credentials"])
+    drive_service = build("drive", "v3", credentials=creds)
+    return orphan_cleanup.scan(bucket, drive_service, PPT_FOLDER_ID, _fresh_songs()), drive_service
+
+@st.dialog("연동 안 된 파일 정리")
+def orphan_delete_dialog(storage_ids, drive_ids):
+    st.write(f"**Firebase 저장소 악보 이미지 {len(storage_ids)}개**와 **드라이브 가사 PPT {len(drive_ids)}개**를 정리합니다.")
+    st.warning("저장소 이미지는 휴지통이 없어 **영구 삭제**되고 되돌릴 수 없어요. 드라이브 PPT는 휴지통으로 옮겨져 30일 안에는 복구할 수 있어요.")
+    c1, c2 = st.columns(2)
+    if c1.button("예, 정리합니다", icon=":material/delete_forever:", type="primary", use_container_width=True):
+        try:
+            with st.spinner("다시 확인한 뒤 정리하는 중..."):
+                drive_service = build("drive", "v3", credentials=Credentials(**st.session_state["credentials"]))
+                report = orphan_cleanup.cleanup(bucket, drive_service, PPT_FOLDER_ID, _fresh_songs(), storage_ids, drive_ids)
+            st.session_state["orphan_report"] = report
+        except Exception as e:
+            st.session_state["orphan_report"] = {"storage_ok": 0, "drive_ok": 0, "errors": [("정리 중 오류", str(e))], "skipped": 0}
+        st.session_state["orphan_scan"] = None
+        st.session_state.pop("orphan_keep", None)
+        st.rerun()
+    if c2.button("취소", use_container_width=True): st.rerun()
+
+def render_orphan_cleanup_tool():
+    st.caption("곡을 삭제하거나 악보 이미지·가사 PPT를 교체하면, Firebase 저장소(악보 이미지)와 드라이브(공통 가사 PPT)에 "
+               "곡과 연결되지 않은 파일이 남을 수 있어요. 먼저 찾아서 목록을 확인한 뒤에 정리합니다. "
+               "방금(1시간 이내) 올린 파일은 제외됩니다.")
+    if not st.session_state["credentials"]:
+        st.info("로그인 후에 사용할 수 있어요.")
+        return
+
+    report = st.session_state.get("orphan_report")
+    if report:
+        if report["errors"]:
+            st.error(f"일부 파일을 정리하지 못했어요 ({len(report['errors'])}건). 저장소 이미지 {report['storage_ok']}개, 드라이브 PPT {report['drive_ok']}개는 정리했어요.")
+            with st.expander("오류 내용"):
+                for ident, msg in report["errors"]: st.write(f"- `{ident}`: {msg}")
+        else:
+            st.success(f"정리 완료: 저장소 이미지 {report['storage_ok']}개 삭제, 드라이브 PPT {report['drive_ok']}개를 휴지통으로 옮겼어요.")
+        if report["skipped"]:
+            st.info(f"목록을 본 뒤 곡에 다시 연결된 파일 {report['skipped']}개는 지우지 않고 남겨 두었어요.")
+        st.session_state["orphan_report"] = None
+
+    if st.button("연동 안 된 파일 찾기", icon=":material/search:", use_container_width=True, key="orphan_scan_btn"):
+        try:
+            with st.spinner("곡 목록과 저장소·드라이브 파일을 비교하는 중..."):
+                result, _ = _scan_orphans()
+            st.session_state["orphan_scan"] = result
+            st.session_state.pop("orphan_keep", None)
+        except Exception as e:
+            st.session_state["orphan_scan"] = None
+            st.error(str(e))
+
+    result = st.session_state.get("orphan_scan")
+    if not result:
+        return
+
+    st.caption(f"등록된 곡 {result['song_count']}개 기준 · {result['scanned_at'].astimezone().strftime('%m/%d %H:%M')}에 검사")
+    storage_items, drive_items = result["storage"], result["drive"]
+    if drive_items is None:
+        st.info("PPT_FOLDER_ID가 설정되어 있지 않아 드라이브 가사 PPT는 검사하지 않았어요.")
+        drive_items = []
+
+    if not storage_items and not drive_items:
+        st.success("연동 안 된 파일이 없어요. 깨끗합니다.")
+        return
+
+    def _table(items):
+        return [{"이름": o["name"], "크기": _format_size(o["size"]),
+                 "올린 날짜": o["created"].astimezone().strftime("%Y-%m-%d %H:%M") if o["created"] else "-",
+                 "열기": o["link"]} for o in items]
+    col_cfg = {"열기": st.column_config.LinkColumn("열기", display_text="열기")}
+
+    st.markdown(f"**Firebase 저장소 악보 이미지: {len(storage_items)}개**")
+    if storage_items: st.dataframe(_table(storage_items), hide_index=True, use_container_width=True, column_config=col_cfg)
+    st.markdown(f"**드라이브 공통 가사 PPT: {len(drive_items)}개**")
+    if drive_items: st.dataframe(_table(drive_items), hide_index=True, use_container_width=True, column_config=col_cfg)
+
+    labels = {f"[저장소] {o['name']}": ("storage", o["id"]) for o in storage_items}
+    labels.update({f"[드라이브] {o['name']} ({o['id'][:6]})": ("drive", o["id"]) for o in drive_items})
+    keep = st.multiselect("지우지 않고 남길 파일 (선택하지 않으면 위 목록을 모두 정리해요)", list(labels.keys()), key="orphan_keep", placeholder="선택하지 않으면 모두 정리")
+    kept = {labels[k] for k in keep}
+    del_storage = [o["id"] for o in storage_items if ("storage", o["id"]) not in kept]
+    del_drive = [o["id"] for o in drive_items if ("drive", o["id"]) not in kept]
+
+    if st.button(f"선택한 {len(del_storage) + len(del_drive)}개 정리하기", icon=":material/delete_sweep:", type="primary",
+                 use_container_width=True, disabled=not (del_storage or del_drive), key="orphan_delete_btn"):
+        orphan_delete_dialog(del_storage, del_drive)
+
 HOME_MENU_CSS = """
 <style>
 /* 홈 메뉴: 좌우로 나란히 놓인 큰 픽토그램 버튼 (모바일에서도 세로로 쌓이지 않고 한 줄 유지) */
@@ -1208,3 +1308,7 @@ else:
                 if clicked:
                     st.session_state["current_page"] = p
                     st.rerun()
+
+    st.divider()
+    with st.expander("관리 도구 · 연동 안 된 파일 정리", icon=":material/cleaning_services:"):
+        render_orphan_cleanup_tool()

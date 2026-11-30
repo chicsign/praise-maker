@@ -14,6 +14,15 @@ Streamlit 기반 교회 찬양/예배 PPT 관리 도구. Google OAuth(사용자 
 - 사이드바의 계정/폴더 링크는 `render_account_block(folder_links)`가 공통으로 그림(`MAIN_FOLDER_LINKS`, `SERVICE_FOLDER_LINKS`). 새 화면을 추가하면 `page` 값을 하나 더 만들고 라우팅(`if st.session_state["page"] == ...` 체인)에 넣을 것. 알 수 없는 값은 `main`으로 떨어짐.
 - 로컬 확인: Firebase/Google 자격증명이 없어도 `streamlit.testing.v1.AppTest`에 `services.*`를 스텁으로 끼우면 화면 이동은 검증할 수 있음(`st.rerun()` 직후 트리에 이전 화면 위젯이 한 번 남아 보이는 것은 테스트 도구 특성).
 
+## 관리 도구: 연동 안 된 파일(고아 파일) 정리 (`services/orphan_cleanup.py` + app.py `render_orphan_cleanup_tool`)
+- 위치: 찬양 콘티 화면(`main`) 맨 아래 "관리 도구 · 연동 안 된 파일 정리" 펼침 영역. 로그인 필요.
+- 배경: `songs_repo.delete_song`은 Firestore 문서만 지우고, 악보 교체·PPT 교체도 이전 파일을 안 지워서 **Firebase Storage `songs/images/`의 악보 이미지**와 **Drive `PPT_FOLDER_ID` 폴더의 공통 가사 PPT**가 곡과 연결 안 된 채 남음. (예전에 비슷한 기능이 있었다고 하는데 저장소 기록 125개 커밋에는 없었음 → 새로 만든 것)
+- 흐름: "연동 안 된 파일 찾기" → 목록(이름·크기·날짜·열기 링크) 확인 → 남길 파일 선택(선택 안 하면 전부) → "정리하기" → 확인 창 → **지우기 직전에 다시 검사**해서 아직도 고아인 것만 삭제(그 사이 곡에 연결된 파일은 건너뜀).
+- 삭제 방식: Storage는 **영구 삭제**(휴지통 없음), Drive는 **휴지통으로 이동**(30일 내 복구). 다른 폴더(콘티 결과물, 찬송가, 교독문, 예배순서)는 절대 건드리지 않음.
+- 안전장치(바꿀 때 유지할 것): 곡 목록은 캐시 대신 매번 새로 읽음 / 곡 목록이 비었으면 중단 / 이미지 주소 형식을 하나도 인식 못 하면 중단 / `PPT_FOLDER_ID`가 없으면 Drive는 검사 안 함 / 1시간 이내에 올린 파일 제외 / Storage는 `songs/images/` 밖 경로 삭제 거부 / Drive 목록은 `nextPageToken`으로 끝까지 페이지네이션.
+- 참조로 인정하는 필드: 곡의 `image_url`, `keys.*.image_url`(Storage 공개 URL 또는 Firebase 다운로드 URL), `ppt_drive_file_id`, `ppt_drive_url`. 곡 문서에 파일을 가리키는 새 필드를 추가하면 `collect_references`에 반드시 추가할 것(안 그러면 그 파일이 고아로 오인되어 지워짐).
+- 검증 방법: 가짜 bucket/Drive로 로직 단위 시험 + AppTest로 화면 + Playwright로 확인 창·실제 삭제 기록까지 확인함(실제 Firebase/Drive로는 확인 못 함).
+
 ## 진행 중 기능: 예배순서 자동화 ("예배순서 만들기")
 
 **목표**: 매주 같은 85장짜리 주일예배 PPT에서 5개 섹션(찬송가×3, 성시교독, 말씀, 성가대 특송, 대표기도, 광고)만 번호/업로드로 갈아끼워서 자동 생성.
