@@ -863,7 +863,8 @@ def show_add_edit_page(mode="add"):
                         valid_check = False
                 
                 if valid_check:
-                    similar_songs = find_similar_songs(title, exclude_id=song.get("id") if mode == "edit" else None)
+                    # 비슷한 곡 안내는 신규 등록 때만 보여줍니다. 기존 곡을 수정할 때는 이미 등록된 곡이므로 묻지 않습니다.
+                    similar_songs = find_similar_songs(title) if mode == "add" else []
                     if similar_songs:
                         duplicate_confirm_dialog(similar_songs, title, youtube_url, tags_input, common_ppt_up, mode, song, is_practice)
                     else:
