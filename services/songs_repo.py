@@ -35,3 +35,8 @@ def delete_song(song_id):
 
 def promote_to_official(song_id):
     update_song(song_id, {"status": "official"})
+
+
+def demote_to_practice(song_id):
+    """정식곡을 다시 연습곡으로 되돌립니다 (곡 데이터는 그대로, 상태만 변경)."""
+    update_song(song_id, {"status": "practice"})
