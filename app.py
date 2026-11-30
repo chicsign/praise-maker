@@ -62,6 +62,17 @@ st.markdown("""
 }
 .pm-badge-practice { background: #F3E8FF; color: #7E22CE; }
 .pm-badge-warning { background: #FEF3E2; color: #B45309; }
+.pm-badge-incart { background: #E0F2FE; color: #0369A1; }
+
+/* 곡을 콘티에 담았을 때: 방금 담긴(또는 이미 담겨 있던) 콘티 항목이 번쩍이고, 담기 버튼이 톡 튀어 오름 */
+@keyframes pm-cart-flash {
+    0%   { background: #7DD3FC; box-shadow: 0 0 0 4px rgba(14,165,233,.55); transform: scale(1.03); }
+    60%  { box-shadow: 0 0 0 8px rgba(14,165,233,0); transform: scale(1); }
+    100% { background: #FFFFFF; box-shadow: 0 0 0 0 rgba(14,165,233,0); }
+}
+div[class*="st-key-cart-item-new-"] { animation: pm-cart-flash 1.6s ease-out; }
+@keyframes pm-pop { 0% { transform: scale(.94); } 50% { transform: scale(1.05); } 100% { transform: scale(1); } }
+div[class*="st-key-add_done_"] button { animation: pm-pop .5s ease-out; }
 
 /* 곡 카드 / 콘티 카트 카드 / Key 블록: st.container(key=...)가 붙여주는 공식 st-key- 클래스를 활용 */
 div[class*="st-key-song-card-"],
@@ -870,6 +881,14 @@ def show_add_edit_page(mode="add"):
                     else:
                         do_save_song(title, youtube_url, tags_input, common_ppt_up, mode, song, is_practice)
 
+def queue_toast(message, icon=None):
+    """st.toast 직후에 st.rerun()을 하면 알림이 화면에 뜨기 전에 사라지므로, 다음 화면을 그릴 때 띄웁니다."""
+    st.session_state.setdefault("pending_toasts", []).append((message, icon))
+
+def flush_toasts():
+    for message, icon in st.session_state.pop("pending_toasts", []):
+        st.toast(message, icon=icon)
+
 HOME_MENU_CSS = """
 <style>
 /* 홈 메뉴: 좌우로 나란히 놓인 큰 픽토그램 버튼 (모바일에서도 세로로 쌓이지 않고 한 줄 유지) */
@@ -925,6 +944,8 @@ else:
     if st.session_state["credentials"]:
         validate_and_refresh_credentials()
 
+    flush_toasts()
+
     # 사이드바(랜덤 콘티 생성 포함)에서도 바로 쓸 수 있도록, 검색창보다 먼저 곡 목록을 캐싱해둡니다.
     all_songs = songs_repo.fetch_all_songs()
     st.session_state["song_cache"] = all_songs
@@ -933,7 +954,11 @@ else:
     with st.sidebar:
         render_account_block(MAIN_FOLDER_LINKS)
 
-        st.divider(); st.header("콘티 리스트")
+        st.divider()
+        cart_len = len(st.session_state["cart"])
+        st.header(f"콘티 리스트 ({cart_len}곡)" if cart_len else "콘티 리스트")
+        just_added = st.session_state.get("just_added") or {}
+        highlight_idx = just_added.get("idx")
         if st.button("랜덤 콘티 생성 (5곡)", icon=":material/shuffle:", use_container_width=True):
             new_cart = generate_random_setlist()
             if new_cart is None:
@@ -945,7 +970,7 @@ else:
         if st.session_state["cart"]:
             fname = st.text_input("파일명", value=f"콘티_{datetime.datetime.now().strftime('%y%m%d')}")
             for idx, item in enumerate(st.session_state["cart"]):
-                with st.container(border=True, key=f"cart-item-{idx}", gap=None):
+                with st.container(border=True, key=(f"cart-item-new-{idx}" if idx == highlight_idx else f"cart-item-{idx}"), gap=None):
                     # st.columns는 좁은 화면(모바일)에서 각 칸이 세로로 통째로 쌓여버리므로,
                     # 폭에 상관없이 한 줄을 유지하는 horizontal 컨테이너를 사용합니다.
                     sel_key = item.get("selected_key", "C")
@@ -969,6 +994,19 @@ else:
 
                     if "is_full_page" not in item: item["is_full_page"] = False
                     item["is_full_page"] = st.checkbox("전체 페이지로 보기", value=item["is_full_page"], key=f"full_chk_{idx}")
+
+            if highlight_idx is not None:
+                # 방금 담은(또는 이미 담겨 있던) 항목이 사이드바 화면 밖에 있으면 부드럽게 스크롤해서 보여줍니다.
+                # 내용이 매번 같으면 다시 실행되지 않으므로 담은 횟수(add_seq)를 넣어 매번 새 스크립트로 만듭니다.
+                st.html(f"""<script>
+                (function(n){{ var tries = 0;
+                  (function go(){{
+                    var el = document.querySelector('[class*="st-key-cart-item-new-"]');
+                    if (el) {{ el.scrollIntoView({{behavior: 'smooth', block: 'center'}}); }}
+                    else if (tries++ < 20) {{ setTimeout(go, 100); }}
+                  }})();
+                }})({st.session_state.get("add_seq", 0)});
+                </script>""", unsafe_allow_javascript=True)
 
             st.divider(); st.subheader("슬라이드 제작")
             if st.button("악보 PPT 생성", icon=":material/music_note:", type="primary", use_container_width=True):
@@ -1088,6 +1126,9 @@ else:
                     delete_confirm_dialog(s['id'], s['title'])
                 if s.get("status") == "practice":
                     st.markdown('<span class="pm-badge pm-badge-practice">연습곡</span>', unsafe_allow_html=True)
+                in_cart_keys = [item.get("selected_key", "C") for item in st.session_state["cart"] if item.get("id") == s["id"]]
+                if in_cart_keys:
+                    st.markdown(f'<span class="pm-badge pm-badge-incart">콘티에 담김 · {", ".join(in_cart_keys)}</span>', unsafe_allow_html=True)
                 usage = usage_stats.get(s["id"])
                 if usage:
                     days_ago = (datetime.date.today() - usage["last_used"]).days
@@ -1118,9 +1159,20 @@ else:
                     k_select_col, btn_add_col = st.columns([2, 8])
                     chosen_key = k_select_col.selectbox("코드 선택", available_keys, key=f"sel_k_{s['id']}", label_visibility="collapsed")
 
-                    if btn_add_col.button("콘티에 담기", key=f"add_{s['id']}", icon=":material/playlist_add:", use_container_width=True, type="secondary"):
-                        if any(item['id'] == s['id'] and item.get('selected_key') == chosen_key for item in st.session_state["cart"]):
-                            st.toast(f"'{s['title']}' ({chosen_key})는 이미 콘티에 담겨 있어요.", icon=":material/info:")
+                    just_added_now = st.session_state.get("just_added") or {}
+                    is_just_added = just_added_now.get("kind") == "added" and just_added_now.get("song_id") == s["id"]
+                    if is_just_added:
+                        # 방금 담은 곡의 버튼은 눌렸다는 걸 바로 알 수 있게 잠깐 "담았어요!"로 바뀝니다 (다음 동작 때 원래대로).
+                        add_label, add_icon, add_type, add_key = "담았어요!", ":material/check_circle:", "primary", f"add_done_{s['id']}"
+                    else:
+                        add_label, add_icon, add_type, add_key = "콘티에 담기", ":material/playlist_add:", "secondary", f"add_{s['id']}"
+                    if btn_add_col.button(add_label, key=add_key, icon=add_icon, use_container_width=True, type=add_type):
+                        existing_idx = next((i for i, item in enumerate(st.session_state["cart"]) if item['id'] == s['id'] and item.get('selected_key') == chosen_key), None)
+                        if existing_idx is not None:
+                            queue_toast(f"'{s['title']}' ({chosen_key})는 이미 콘티에 담겨 있어요.", ":material/info:")
+                            st.session_state["add_seq"] = st.session_state.get("add_seq", 0) + 1
+                            st.session_state["just_added"] = {"idx": existing_idx, "kind": "exists", "song_id": s["id"]}
+                            st.rerun()
                         else:
                             song_to_cart = deepcopy(s)
 
@@ -1134,7 +1186,9 @@ else:
 
                             song_to_cart["selected_key"] = chosen_key
                             st.session_state["cart"].append(song_to_cart)
-                            st.toast(f"'{s['title']}' ({chosen_key})를 콘티에 담았어요.", icon=":material/playlist_add_check:")
+                            st.session_state["add_seq"] = st.session_state.get("add_seq", 0) + 1
+                            st.session_state["just_added"] = {"idx": len(st.session_state["cart"]) - 1, "kind": "added", "song_id": s["id"]}
+                            queue_toast(f"'{s['title']}' ({chosen_key})를 콘티에 담았어요.", ":material/playlist_add_check:")
                             st.rerun()
 
                 l1, l2 = st.columns(2)
@@ -1150,7 +1204,7 @@ else:
                     if st.button("연습곡으로 변경", key=f"demote_{s['id']}", icon=":material/undo:", type="tertiary",
                                  help="정식 곡 목록에서 빼고 연습곡으로 옮깁니다. 연습곡 탭에서 언제든 다시 정식 곡으로 등록할 수 있어요."):
                         songs_repo.demote_to_practice(s["id"])
-                        st.toast(f"'{s['title']}'을(를) 연습곡으로 옮겼어요.", icon=":material/undo:")
+                        queue_toast(f"'{s['title']}'을(를) 연습곡으로 옮겼어요.", ":material/undo:")
                         st.rerun()
 
         for row_start in range(0, len(page_items), 2):
@@ -1208,3 +1262,6 @@ else:
                 if clicked:
                     st.session_state["current_page"] = p
                     st.rerun()
+
+    # 담기 효과(번쩍임/버튼 변경)는 한 번 보여주고 끝: 다음 동작 때는 원래 모습으로
+    st.session_state.pop("just_added", None)

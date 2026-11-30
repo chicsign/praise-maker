@@ -12,6 +12,8 @@ Streamlit 기반 교회 찬양/예배 PPT 관리 도구. Google OAuth(사용자 
 - `main`: 찬양 콘티 만들기(곡 목록, 콘티 카트, 악보·가사 PPT 생성). 헤더의 "홈으로"로 복귀, "찬양곡 추가" → `add_song`/`edit_song`(돌아가기 → `main`). 사이드바 폴더 링크는 악보·가사 콘티 폴더만.
 - `service_order`: 예배순서 만들기. "홈으로"로 복귀. 사이드바 폴더 링크는 예배순서·찬송가·교독문 폴더만.
 - 사이드바의 계정/폴더 링크는 `render_account_block(folder_links)`가 공통으로 그림(`MAIN_FOLDER_LINKS`, `SERVICE_FOLDER_LINKS`). 새 화면을 추가하면 `page` 값을 하나 더 만들고 라우팅(`if st.session_state["page"] == ...` 체인)에 넣을 것. 알 수 없는 값은 `main`으로 떨어짐.
+- 콘티에 담기 피드백(찬양 콘티 화면): 담으면 ① 사이드바 콘티 항목이 번쩍(`pm-cart-flash`, 컨테이너 key를 `cart-item-new-{idx}`로 바꿔 CSS 적용)하고 `st.html(unsafe_allow_javascript=True)` 스크립트로 그 항목까지 자동 스크롤 ② 카드의 담기 버튼이 잠깐 "담았어요!"(key `add_done_{id}`, primary)로 바뀜 ③ 카드에 "콘티에 담김 · 키" 배지 ④ 사이드바 제목에 곡 수 표시 ⑤ 알림 토스트. 상태는 `session_state["just_added"]`(한 번 그리고 화면 끝에서 pop)와 `add_seq`(스크립트 재실행용 카운터).
+- **주의: `st.toast(...)` 바로 뒤에 `st.rerun()`을 하면 토스트가 화면에 뜨기 전에 사라짐**(예전 "담았어요" 토스트가 사실상 한 번도 안 보였던 원인). 그래서 `queue_toast()`로 session_state에 쌓아 두고 다음 화면 시작에 `flush_toasts()`가 띄움. rerun 직전에 알림을 띄울 땐 항상 `queue_toast`를 쓸 것.
 - 로컬 확인: Firebase/Google 자격증명이 없어도 `streamlit.testing.v1.AppTest`에 `services.*`를 스텁으로 끼우면 화면 이동은 검증할 수 있음(`st.rerun()` 직후 트리에 이전 화면 위젯이 한 번 남아 보이는 것은 테스트 도구 특성).
 
 ## 진행 중 기능: 예배순서 자동화 ("예배순서 만들기")
