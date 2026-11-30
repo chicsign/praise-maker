@@ -12,6 +12,7 @@ Streamlit 기반 교회 찬양/예배 PPT 관리 도구. Google OAuth(사용자 
 - `main`: 찬양 콘티 만들기(곡 목록, 콘티 카트, 악보·가사 PPT 생성). 헤더의 "홈으로"로 복귀, "찬양곡 추가" → `add_song`/`edit_song`(돌아가기 → `main`). 사이드바 폴더 링크는 악보·가사 콘티 폴더만.
 - `service_order`: 예배순서 만들기. "홈으로"로 복귀. 사이드바 폴더 링크는 예배순서·찬송가·교독문 폴더만.
 - 사이드바의 계정/폴더 링크는 `render_account_block(folder_links)`가 공통으로 그림(`MAIN_FOLDER_LINKS`, `SERVICE_FOLDER_LINKS`). 새 화면을 추가하면 `page` 값을 하나 더 만들고 라우팅(`if st.session_state["page"] == ...` 체인)에 넣을 것. 알 수 없는 값은 `main`으로 떨어짐.
+- 곡 검색 / 비슷한 곡(중복) 찾기는 `services/text_search.py` 하나를 공용으로 씀: `normalize()`(NFC·전각→반각·소문자·**글자/숫자만 남김** → 띄어쓰기·기호·맥 NFD 무시), `matches_query()`(검색창: 공백으로 나눈 낱말을 모두 만족(AND)·순서 무관, 제목·태그 매칭, 초성 검색 `ㅈㅇㅎ`, 곡이 가진 **모든 키** 매칭), `find_similar()`(중복 안내: 정리한 제목이 같으면 맨 앞, 포함 관계는 짧은 쪽이 3글자 이상일 때만, 그 밖엔 유사도 0.6 이상). 검색/중복 규칙을 바꿀 땐 두 곳이 같은 `normalize`를 쓰게 유지할 것(`find_similar_songs`는 app.py에서 이 모듈을 호출). 단위 시험은 이 모듈이 순수 함수라 Firebase 없이 가능.
 - 로컬 확인: Firebase/Google 자격증명이 없어도 `streamlit.testing.v1.AppTest`에 `services.*`를 스텁으로 끼우면 화면 이동은 검증할 수 있음(`st.rerun()` 직후 트리에 이전 화면 위젯이 한 번 남아 보이는 것은 테스트 도구 특성).
 
 ## 진행 중 기능: 예배순서 자동화 ("예배순서 만들기")

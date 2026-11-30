@@ -5,7 +5,6 @@ import io
 import tempfile
 import time
 import requests
-import difflib
 import random
 from copy import deepcopy
 from PIL import Image
@@ -13,7 +12,7 @@ from streamlit_cookies_manager import EncryptedCookieManager
 
 from services.firebase_service import bucket
 from services.google_slides_service import create_flow, create_praise_slides
-from services import songs_repo, playlists_repo, service_order_repo
+from services import songs_repo, playlists_repo, service_order_repo, text_search
 from services.playlists_repo import FREQUENT_USE_WINDOW_DAYS
 from services.service_order_config import SECTION_ORDER, DEFAULT_SECTION_RANGES
 from services.service_order_service import (
@@ -154,30 +153,18 @@ def delete_history_dialog(doc_id, title):
         st.rerun()
     if c2.button("취소", use_container_width=True): st.rerun()
 
-def normalize_title(title):
-    return "".join(title.lower().split())
-
 def find_similar_songs(title, exclude_id=None, threshold=0.6):
     # 추가 Firestore 조회 없이, 메인 목록 로드 시 캐싱해둔 song_cache만으로 유사 제목을 찾습니다.
-    norm_title = normalize_title(title)
-    if not norm_title: return []
-
-    similar = []
-    for s in st.session_state.get("song_cache", []):
-        if exclude_id and s.get("id") == exclude_id: continue
-        norm_other = normalize_title(s.get("title", ""))
-        if not norm_other: continue
-        is_substring = norm_title in norm_other or norm_other in norm_title
-        ratio = difflib.SequenceMatcher(None, norm_title, norm_other).ratio()
-        if is_substring or ratio >= threshold:
-            similar.append(s)
-    return similar
+    # 검색과 같은 글자 정리(띄어쓰기·기호·대소문자 무시)를 쓰고, 가장 비슷한 곡이 앞에 오도록 정렬됩니다.
+    return text_search.find_similar(title, st.session_state.get("song_cache", []), exclude_id=exclude_id, threshold=threshold)
 
 @st.dialog("비슷한 곡 발견")
 def duplicate_confirm_dialog(similar_songs, title, youtube_url, tags_input, common_ppt_up, mode, song, is_practice):
     st.write(f"'{title}'와(과) 제목이 비슷한 곡이 이미 등록되어 있습니다.")
-    for s in similar_songs:
+    for s in similar_songs[:5]:
         st.caption(f"- {s.get('title')} (`{s.get('start_key', 'C')}`)")
+    if len(similar_songs) > 5:
+        st.caption(f"... 외 {len(similar_songs) - 5}곡")
     st.write("그래도 등록하시겠습니까?")
     c1, c2 = st.columns(2)
     if c1.button("예, 등록합니다", type="primary", use_container_width=True):
@@ -1030,7 +1017,7 @@ else:
     )
     is_practice_view = view_mode.startswith("연습곡")
 
-    q = st.text_input("검색", placeholder="제목, 태그, Key 검색", label_visibility="collapsed").strip().lower()
+    q = st.text_input("검색", placeholder="제목, 태그, Key 검색 (띄어쓰기·초성 OK, 예: 주은혜 / ㅈㅇㅎ)", label_visibility="collapsed").strip()
 
     # 탭을 바꾸거나 검색어를 바꾸면 목록이 통째로 달라지므로, 이전 페이지 번호에 머물러
     # "존재하지 않는 페이지"를 보게 되는 일이 없도록 1페이지로 되돌립니다.
@@ -1040,10 +1027,7 @@ else:
         st.session_state["_last_filter_signature"] = filter_signature
 
     status_songs = [s for s in all_songs if (s.get("status") == "practice") == is_practice_view]
-    filtered_songs = [
-        s for s in status_songs
-        if not q or q in s['title'].lower() or any(q in t.lower() for t in s.get('tags', [])) or q in s.get('start_key', '').lower()
-    ]
+    filtered_songs = [s for s in status_songs if text_search.matches_query(q, s)]
 
     ITEMS_PER_PAGE = 10
     total_items = len(filtered_songs)
