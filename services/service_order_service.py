@@ -12,15 +12,23 @@ def find_file_by_number(creds, folder_id, number):
     # 폴더 안에서 확장자를 뗀 파일명이 번호와 정확히 일치하는 파일만 찾습니다 (예: "60.pptx" -> "60").
     drive_service = build('drive', 'v3', credentials=creds)
     target = str(number).strip()
-    results = drive_service.files().list(
-        q=f"'{folder_id}' in parents and trashed=false",
-        fields="files(id, name)"
-    ).execute()
-    for f in results.get("files", []):
-        base_name = f["name"].rsplit(".", 1)[0].strip()
-        if base_name == target:
-            return f["id"]
-    return None
+    # files.list는 pageSize를 안 주면 한 번에 100개만 돌려주므로(찬송가 645개, 교독문 136개),
+    # nextPageToken이 끊길 때까지 페이지를 넘기며 찾아야 번호가 뒤쪽인 파일도 놓치지 않습니다.
+    page_token = None
+    while True:
+        results = drive_service.files().list(
+            q=f"'{folder_id}' in parents and trashed=false",
+            fields="nextPageToken, files(id, name)",
+            pageSize=1000,
+            pageToken=page_token,
+        ).execute()
+        for f in results.get("files", []):
+            base_name = f["name"].rsplit(".", 1)[0].strip()
+            if base_name == target:
+                return f["id"]
+        page_token = results.get("nextPageToken")
+        if not page_token:
+            return None
 
 
 def _shape_text(page_element):

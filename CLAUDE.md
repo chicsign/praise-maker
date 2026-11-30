@@ -45,11 +45,11 @@ Streamlit 기반 교회 찬양/예배 PPT 관리 도구. Google OAuth(사용자 
 상태 기준일: 2026-11-29.
 1. ~~새 Apps Script 프로젝트 배포~~ — **완료**.
 2. **환경변수 4개** (Cloud Run/App Hosting 배포 설정):
-   - `HYMN_FOLDER_ID=1U2zfNLnQsVvluuvTIAViY4ULf3vFm9Vy` ← **새 값으로 변경 + 재배포 필요(미확인/대기)**. 사용자는 처음에 구 폴더 ID로 등록했음.
+   - `HYMN_FOLDER_ID=1U2zfNLnQsVvluuvTIAViY4ULf3vFm9Vy` — **새 값으로 변경 완료**(2026-11-30 사용자 확인). 재배포가 반영됐는지는 앱에서 찬송가 번호 검색으로 확인할 것.
    - `READING_FOLDER_ID=1Hx_Nu9PcocanamlH5U4l6FBBx8eRyh-r` (등록 완료)
    - `SERVICE_FOLDER_ID=1GrPsKCCzNMZdiwti9Awc16o7XEkwUHin` (등록 완료)
    - `SERVICE_APPS_SCRIPT_URL=` (등록 완료, 값은 비공개)
-3. **최초 기준 템플릿 등록 — 아직 안 함**: 앱의 "예배순서 만들기" 페이지에서, 실제 85장짜리 주일예배 PPT 파일을 업로드 → 자동으로 `DEFAULT_SECTION_RANGES` 기준 텍스트 셰이프 감지 → Firestore `service_templates`에 최초 문서 저장. 이걸 해야 이후 매주 생성이 가능해짐. 환경변수 재배포 후에 진행.
+3. **최초 기준 템플릿 등록 — 아직 안 함(다음 단계, 사용자가 실제 85장 PPT를 업로드해야 함)**: 앱의 "예배순서 만들기" 페이지에서, 실제 85장짜리 주일예배 PPT 파일을 업로드 → 자동으로 `DEFAULT_SECTION_RANGES` 기준 텍스트 셰이프 감지 → Firestore `service_templates`에 최초 문서 저장. 이걸 해야 이후 매주 생성이 가능해짐. 환경변수 재배포 후에 진행.
 4. 첫 실제 생성 결과 확인: 찬송가는 1곡이 여러 슬라이드(보통 2~16장)라서 기존 85장 덱의 찬송가 구간(hymn1 2장 / hymn2 6장 / hymn3 8장)과 개수가 다를 수 있음 — `compute_updated_ranges`가 흡수하는지, 결과 덱 모양이 괜찮은지 한 번 보고 확인.
 
 ### 찬송가 16:9 변환 기록 (2026-11-29, 재작업이 필요할 때 읽을 것)
@@ -73,6 +73,7 @@ Streamlit 기반 교회 찬양/예배 PPT 관리 도구. Google OAuth(사용자 
 - 에이전트마다 Drive 도구 호출이 곡마다 권한 확인을 띄워 멈춤 → 앱에서 권한 모드를 바꿔야 풀림. 이 클라우드 세션에서는 `/permissions`가 패널을 열지 않음. 저장소 `.claude/settings.json`에는 `mcp__Google_Drive__download_file_content`만 허용 규칙으로 넣어 둠(쓰기 도구인 `create_file`/`trash_file`은 의도적으로 제외).
 - 로컬 임시 파일 이름이 겹치면(예: 시험용 `22.ppt`와 에이전트의 `22.ppt`) 서로 지워 "변환 실패"처럼 보임 → 파일명을 작업별로 구분할 것.
 - Drive 검색(`search_files`)은 결과가 커서 도구 출력 한도를 넘으면 파일로 저장됨 → `python3 -I`로 그 JSON을 파싱. 페이지 경계에서 같은 id가 두 번 나올 수 있으니 항상 id로 중복 제거.
+- `find_file_by_number`(Drive `files.list`)는 `pageSize`를 안 주면 **한 번에 100개만** 돌려줌. 찬송가 645개/교독문 136개 폴더에서 번호 뒤쪽 파일을 못 찾는 버그였고, `nextPageToken`으로 끝까지 넘기도록 고침(2026-11-30). 폴더 목록을 가져오는 코드를 새로 쓸 땐 항상 페이지네이션할 것.
 - 푸시: 이 저장소는 Claude GitHub App이 설치돼 있어야 푸시됨(커넥터 재연결만으로는 부족했음). 설치 후엔 새 세션 없이도 푸시가 통과함.
 
 ### 설계상 알아야 할 것
