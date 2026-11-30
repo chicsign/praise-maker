@@ -993,7 +993,7 @@ else:
                 if st.button("기록 삭제", key=f"hist_del_{h_id}", icon=":material/delete:", use_container_width=True): delete_history_dialog(h_id, h['title'])
                 for s in h.get("items", []): st.write(f"- {s['title']} ({s.get('selected_key', 'C')})")
 
-    t1, t2, t3 = st.columns([4,1,1])
+    t1, t2, t3 = st.columns([3,1,1.3])
     t1.title("찬양 콘티 만들기")
     if t2.button("홈으로", icon=":material/home:", use_container_width=True):
         st.session_state["page"] = "home"; st.rerun()
