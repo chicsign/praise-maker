@@ -8,7 +8,7 @@ Streamlit 기반 교회 찬양/예배 PPT 관리 도구. Google OAuth(사용자 
 - 가사 PPT 생성 (`merge_and_upload_ppt`, app.py): 외부 Apps Script(`APPS_SCRIPT_URL`)로 여러 Google Slides를 포맷 보존하며 병합
 
 ## 화면 구조 (app.py, `st.session_state["page"]`)
-- `home` (첫 화면, 기본값): "찬양 콘티 만들기" / "예배순서 만들기" 중 고르는 카드 2개(`show_home_page`). 사이드바에는 로그인만.
+- `home` (첫 화면, 기본값): 큰 픽토그램 버튼 2개를 좌우로 나란히 배치("찬양 콘티"=queue_music 아이콘 / "예배순서"=church 아이콘, `show_home_page` + `HOME_MENU_CSS`). 모바일에서도 세로로 쌓이지 않고 한 줄 유지. 버튼 안 아이콘·글자 레이아웃은 Streamlit 내부 DOM(`button > div > span[data-has-shortcut]`)에 CSS를 건 것이라 Streamlit 버전을 올리면 깨질 수 있으니 올린 뒤 화면으로 확인할 것. 사이드바에는 로그인만.
 - `main`: 찬양 콘티 만들기(곡 목록, 콘티 카트, 악보·가사 PPT 생성). 헤더의 "홈으로"로 복귀, "찬양곡 추가" → `add_song`/`edit_song`(돌아가기 → `main`). 사이드바 폴더 링크는 악보·가사 콘티 폴더만.
 - `service_order`: 예배순서 만들기. "홈으로"로 복귀. 사이드바 폴더 링크는 예배순서·찬송가·교독문 폴더만.
 - 사이드바의 계정/폴더 링크는 `render_account_block(folder_links)`가 공통으로 그림(`MAIN_FOLDER_LINKS`, `SERVICE_FOLDER_LINKS`). 새 화면을 추가하면 `page` 값을 하나 더 만들고 라우팅(`if st.session_state["page"] == ...` 체인)에 넣을 것. 알 수 없는 값은 `main`으로 떨어짐.

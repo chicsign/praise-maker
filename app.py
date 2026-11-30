@@ -869,29 +869,52 @@ def show_add_edit_page(mode="add"):
                     else:
                         do_save_song(title, youtube_url, tags_input, common_ppt_up, mode, song, is_practice)
 
+HOME_MENU_CSS = """
+<style>
+/* 홈 메뉴: 좌우로 나란히 놓인 큰 픽토그램 버튼 (모바일에서도 세로로 쌓이지 않고 한 줄 유지) */
+div[class*="st-key-home-menu"] { gap: 1.25rem; flex-wrap: nowrap; margin-top: 1rem; }
+div[class*="st-key-home-menu"] > div { flex: 1 1 0; min-width: 0; }
+div[class*="st-key-home_go_"] button {
+    width: 100%;
+    height: min(46vh, 340px);
+    min-height: 180px;
+    border-radius: 24px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.08);
+}
+/* 버튼 안쪽(아이콘 + 글자)을 세로로 쌓아 가운데 정렬: button > div > span[data-has-shortcut] */
+div[class*="st-key-home_go_"] button > div { width: 100%; height: 100%; }
+div[class*="st-key-home_go_"] button span[data-has-shortcut] {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 0.75rem; width: 100%; height: 100%;
+}
+div[class*="st-key-home_go_"] button span[data-has-shortcut] > span:first-child {
+    width: auto; height: auto; display: flex; align-items: center; justify-content: center;
+}
+div[class*="st-key-home_go_"] button [data-testid="stIconMaterial"] {
+    font-size: clamp(56px, 14vw, 110px);
+    width: auto; height: auto; line-height: 1;
+}
+div[class*="st-key-home_go_"] button p { font-size: clamp(16px, 3.4vw, 24px); font-weight: 700; margin: 0; }
+</style>
+"""
+
 def show_home_page():
-    """첫 화면: 하려는 작업(찬양 콘티 / 예배순서)을 고르는 페이지."""
+    """첫 화면: 하려는 작업(찬양 콘티 / 예배순서)을 고르는 페이지. 큰 아이콘 버튼 2개를 좌우로 배치."""
     with st.sidebar:
         render_account_block()
 
+    st.markdown(HOME_MENU_CSS, unsafe_allow_html=True)
     st.title("Praise Maker")
-    st.caption("무엇을 만들까요?")
     if st.session_state["credentials"] is None:
         st.info("PPT를 만들려면 먼저 왼쪽 사이드바에서 Google 로그인을 해 주세요.")
 
-    c1, c2 = st.columns(2)
-    with c1:
-        with st.container(border=True, key="home-card-setlist"):
-            st.subheader("찬양 콘티 만들기")
-            st.write("등록된 찬양곡을 골라 콘티를 짜고, **악보 PPT**와 **가사 PPT**를 만듭니다. 찬양곡 등록·수정도 여기서 합니다.")
-            if st.button("찬양 콘티 만들기", icon=":material/queue_music:", type="primary", use_container_width=True, key="home_go_setlist"):
-                st.session_state["page"] = "main"; st.rerun()
-    with c2:
-        with st.container(border=True, key="home-card-service"):
-            st.subheader("예배순서 만들기")
-            st.write("매주 주일예배 PPT에서 찬송가·교독문·말씀·특송·기도자·광고만 바꿔 **이번 주 예배순서 PPT**를 자동으로 만듭니다.")
-            if st.button("예배순서 만들기", icon=":material/calendar_month:", type="primary", use_container_width=True, key="home_go_service"):
-                st.session_state["page"] = "service_order"; st.rerun()
+    with st.container(horizontal=True, key="home-menu"):
+        if st.button("찬양 콘티", icon=":material/queue_music:", type="primary", key="home_go_setlist",
+                     help="찬양곡을 골라 콘티를 짜고 악보·가사 PPT를 만듭니다 (찬양곡 등록·수정 포함)"):
+            st.session_state["page"] = "main"; st.rerun()
+        if st.button("예배순서", icon=":material/church:", type="primary", key="home_go_service",
+                     help="매주 주일예배 PPT의 찬송가·교독문·말씀·특송·기도자·광고를 바꿔 이번 주 예배순서 PPT를 만듭니다"):
+            st.session_state["page"] = "service_order"; st.rerun()
 
 if st.session_state["page"] == "add_song": show_add_edit_page("add")
 elif st.session_state["page"] == "edit_song": show_add_edit_page("edit")
